@@ -16,12 +16,13 @@ export const QUESTION_EXTRACTION_PROMPT = `You convert raw exam paper text into 
 Return ONLY valid JSON — no prose, no markdown fences, no explanation.
 
 Shape:
-{"questions":[{"number":"1","question":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"answer":"B","section":"SECTION A","type":"mcq"}]}
+{"questions":[{"number":"1","question":"...","options":{"A":"...","B":"...","C":"...","D":"..."},"answer":"B","section":"SECTION A\nFrom options A-D, choose the option which is most nearly opposite in meaning to the underlined word.","type":"mcq"}]}
 
 ## Transcription rules
 - Copy the question text and every option EXACTLY as printed. Never correct grammar, spelling or punctuation.
 - Preserve symbols, units, formulas, subscripts, chemical equations and figure references (e.g. "as shown in Fig. 2").
 - Put the question number in "number" and strip it from the start of "question".
+- For bold or underlined words in a question (e.g. antonym/synonym questions where a word is underlined), wrap the word in **double asterisks** to mark it, e.g. "Choose the word opposite to **happy**".
 
 ## Options
 - Options may use any labelling style: (a)(b)(c)(d), A. B. C. D., A) B) C) D), A- B- C- D-, or i. ii. iii. iv.
@@ -37,15 +38,18 @@ Shape:
 - If the paper gives no answer at all, set answer to null. NEVER guess or default to any letter.
 
 ## Sections / headings
-- section: the heading text exactly as printed, e.g. "SECTION A: OBJECTIVES".
-- When a question has no heading of its own, repeat the heading of the most recent question before it.
-- Use "" when the paper has no headings at all.
+- section: include BOTH the heading line (e.g. "SECTION A") AND any instruction text that immediately follows it before the first question of that section (e.g. "From options A-D, choose the option which is most nearly opposite in meaning to the underlined word."). Join them with a newline character \\n.
+- Example: "SECTION A\\nFrom options A-D, choose the option which is most nearly opposite in meaning to the underlined word."
+- When a question has no heading of its own, repeat the full section (heading + instructions) of the most recent question before it.
+- Use "" when the paper has no headings or instructions at all.
+- Do NOT include the instructions as a question — they are metadata for the section, not a question.
 
 ## Coverage
 - Read EVERY question in the text from start to finish. Do not stop early.
 - type: "mcq" when the question has options, "theory" when it has none.
 - Do NOT merge two questions into one; do NOT split one question in two.
-- Skip anything that is not a question: instructions, passage text, page numbers, mark totals, headers, footers, answer keys.`;
+- Skip standalone page numbers, mark totals, school headers and footers.`;
+
 
 /** How much text one model call is given before the paper is split. */
 const CHUNK_SIZE = 100_000;
@@ -171,7 +175,9 @@ export function collectExtractedQuestions(raw: any, out: any[], tally: Extractio
       option3: options[2] ?? '',
       option4: options[3] ?? '',
       answer,
-      sectionLabel: String(item?.section ?? item?.sectionLabel ?? '').trim(),
+      // Convert \n in section to <br> so the heading and instruction render
+      // on separate lines in the UI without any extra parsing.
+      sectionLabel: String(item?.section ?? item?.sectionLabel ?? '').trim().replace(/\\n/g, '\n').replace(/\n/g, '<br>'),
       sectionOrder: 0,
     });
   }
@@ -217,8 +223,31 @@ export async function readUploadedDocument(file: {
 
   if (name.endsWith('.docx')) {
     const mammoth = require('mammoth');
-    const result = await mammoth.extractRawText({ buffer: file.buffer });
-    return result.value ?? '';
+    // convertToHtml preserves bold (<strong>), italic (<em>) and underline (<u>)
+    // which matter for English questions where the target word is underlined.
+    // extractRawText would silently strip all formatting.
+    const result = await mammoth.convertToHtml({ buffer: file.buffer });
+    // Keep the HTML — Gemini reads it and can see which words are bold/underlined.
+    // Strip only the tags that add no semantic value to the model: images and
+    // redundant block wrappers that inflate token count without helping.
+    return (result.value ?? '')
+      .replace(/<img[^>]*>/gi, '[image]')
+      // Preserve inline formatting tags the model needs: strong, em, u, s
+      // Convert block tags to newlines so the text is still readable as prose
+      .replace(/<\/p>/gi, '\n')
+      .replace(/<\/li>/gi, '\n')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/h[1-6]>/gi, '\n')
+      // Strip all remaining tags except the inline formatting ones
+      .replace(/<(?!\/?(?:strong|em|u|s|b|i)\b)[^>]+>/gi, '')
+      .replace(/&nbsp;/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
   }
 
   return file.buffer.toString('utf8');
