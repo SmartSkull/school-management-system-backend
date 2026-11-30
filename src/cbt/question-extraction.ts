@@ -22,7 +22,12 @@ Shape:
 - Copy the question text and every option EXACTLY as printed. Never correct grammar, spelling or punctuation.
 - Preserve symbols, units, formulas, subscripts, chemical equations and figure references (e.g. "as shown in Fig. 2").
 - Put the question number in "number" and strip it from the start of "question".
-- For bold or underlined words in a question (e.g. antonym/synonym questions where a word is underlined), wrap the word in **double asterisks** to mark it, e.g. "Choose the word opposite to **happy**".
+- IMPORTANT: Preserve ALL text formatting in question text and options:
+  - If a word is wrapped in <u>...</u> (underlined), keep the <u> tags exactly as-is in your output.
+  - If a word is wrapped in <strong>...</strong> or <b>...</b> (bold), keep those tags exactly as-is.
+  - If a word is wrapped in <em>...</em> or <i>...</i> (italic), keep those tags exactly as-is.
+  - These tags are critical — English antonym/synonym questions depend on knowing which word is underlined.
+  - Do NOT convert tags to asterisks or any other notation. Keep the original HTML tags.
 
 ## Options
 - Options may use any labelling style: (a)(b)(c)(d), A. B. C. D., A) B) C) D), A- B- C- D-, or i. ii. iii. iv.
@@ -38,7 +43,7 @@ Shape:
 - If the paper gives no answer at all, set answer to null. NEVER guess or default to any letter.
 
 ## Sections / headings
-- section: include BOTH the heading line (e.g. "SECTION A") AND any instruction text that immediately follows it before the first question of that section (e.g. "From options A-D, choose the option which is most nearly opposite in meaning to the underlined word."). Join them with a newline character \\n.
+- section: include BOTH the heading line (e.g. "SECTION A") AND any instruction text that immediately follows it before the first question of that section. Join them with \\n.
 - Example: "SECTION A\\nFrom options A-D, choose the option which is most nearly opposite in meaning to the underlined word."
 - When a question has no heading of its own, repeat the full section (heading + instructions) of the most recent question before it.
 - Use "" when the paper has no headings or instructions at all.
@@ -136,14 +141,28 @@ export function collectExtractedQuestions(raw: any, out: any[], tally: Extractio
   const items = Array.isArray(raw?.questions) ? raw.questions : Array.isArray(raw) ? raw : [];
   const seen = new Set(out.map((q) => String(q.question).toLowerCase().replace(/\s+/g, ' ').slice(0, 200)));
 
+  // Allow only safe inline formatting tags in question text and options.
+  // Strip everything else (script, img, etc.) to prevent XSS.
+  const ALLOWED = /^(strong|em|u|s|b|i|sub|sup|br)$/i;
+  function sanitizeHtml(raw: string): string {
+    return raw
+      .replace(/<\/?([a-zA-Z][a-zA-Z0-9]*)\b[^>]*>/g, (tag, name) =>
+        ALLOWED.test(name) ? tag : ''
+      )
+      // Convert **word** markdown (fallback if model ignores HTML instruction) → <u>word</u>
+      .replace(/\*\*(.+?)\*\*/g, '<u>$1</u>')
+      .replace(/\*(.+?)\*/g, '<em>$1</em>')
+      .trim();
+  }
+
   for (const item of items) {
-    const question = String(item?.question ?? item?.text ?? '').trim();
+    const question = sanitizeHtml(String(item?.question ?? item?.text ?? '').trim());
     if (!question) {
       tally.unreadable += 1;
       continue;
     }
 
-    const options = optionList(item);
+    const options = optionList(item).map(sanitizeHtml);
     // Option A and B are the two the bank requires, so anything without them is
     // not a multiple-choice question however it was labelled.
     if (!options[0] || !options[1]) {
@@ -151,7 +170,8 @@ export function collectExtractedQuestions(raw: any, out: any[], tally: Extractio
       continue;
     }
 
-    const fingerprint = question.toLowerCase().replace(/\s+/g, ' ').slice(0, 200);
+    // Fingerprint strips HTML tags so formatting differences don't create duplicates
+    const fingerprint = question.replace(/<[^>]+>/g, '').toLowerCase().replace(/\s+/g, ' ').slice(0, 200);
     if (seen.has(fingerprint)) continue;
     seen.add(fingerprint);
 
