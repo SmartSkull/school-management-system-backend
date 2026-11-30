@@ -28,6 +28,8 @@ Shape:
   - If a word is wrapped in <em>...</em> or <i>...</i> (italic), keep those tags exactly as-is.
   - These tags are critical — English antonym/synonym questions depend on knowing which word is underlined.
   - Do NOT convert tags to asterisks or any other notation. Keep the original HTML tags.
+  - Example input: "1. The boy was <u>elated</u> by the news" → question field must be: "The boy was <u>elated</u> by the news"
+  - Example input: "2. Choose the <b>bold</b> option" → question field must be: "Choose the <b>bold</b> option"
 
 ## Options
 - Options may use any labelling style: (a)(b)(c)(d), A. B. C. D., A) B) C) D), A- B- C- D-, or i. ii. iii. iv.
@@ -251,23 +253,34 @@ export async function readUploadedDocument(file: {
 
   if (name.endsWith('.docx')) {
     const mammoth = require('mammoth');
-    // convertToHtml preserves bold (<strong>), italic (<em>) and underline (<u>)
-    // which matter for English questions where the target word is underlined.
-    // extractRawText would silently strip all formatting.
-    const result = await mammoth.convertToHtml({ buffer: file.buffer });
-    // Keep the HTML — Gemini reads it and can see which words are bold/underlined.
-    // Strip only the tags that add no semantic value to the model: images and
-    // redundant block wrappers that inflate token count without helping.
+    // Style map tells mammoth to output semantic HTML for bold, italic and underline.
+    // By default mammoth maps underline to a CSS class (.underline) not <u>,
+    // and bold to <strong> — we override both to ensure clean tags.
+    const styleMap = [
+      "b => <b>",
+      "i => <i>",
+      "u => <u>",
+      "strike => <s>",
+      "comment-reference => ",
+    ];
+    const result = await mammoth.convertToHtml(
+      { buffer: file.buffer },
+      { styleMap },
+    );
+
+    console.log('[docx→html] first 500 chars:', (result.value ?? '').slice(0, 500));
+
     return (result.value ?? '')
-      .replace(/<img[^>]*>/gi, '[image]')
-      // Preserve inline formatting tags the model needs: strong, em, u, s
-      // Convert block tags to newlines so the text is still readable as prose
+      .replace(/<img[^>]*\/?>/gi, '[image]')
+      // Block tags → newlines
       .replace(/<\/p>/gi, '\n')
       .replace(/<\/li>/gi, '\n')
       .replace(/<br\s*\/?>/gi, '\n')
       .replace(/<\/h[1-6]>/gi, '\n')
-      // Strip all remaining tags except the inline formatting ones
-      .replace(/<(?!\/?(?:strong|em|u|s|b|i)\b)[^>]+>/gi, '')
+      // Strip every tag EXCEPT the inline formatting ones we need
+      // Note: \b after tag name is required to avoid matching e.g. <strong> inside <strongertag>
+      .replace(/<\/?(?!(strong|em|u|s|b|i|sub|sup)\b)[a-z][^>]*>/gi, '')
+      // Decode HTML entities
       .replace(/&nbsp;/g, ' ')
       .replace(/&amp;/g, '&')
       .replace(/&lt;/g, '<')
