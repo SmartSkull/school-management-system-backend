@@ -168,17 +168,13 @@ export function collectExtractedQuestions(raw: any, out: any[], tally: Extractio
     if (answer && !options[answer.charCodeAt(0) - 65]) answer = '';
     if (!answer) tally.noAnswer += 1;
 
-      // Convert \n in section to <br> so the heading and instruction render
-      // on separate lines in the UI without any extra parsing.
-      // Also strip any HTML tags the model echoed back from the docx input —
-      // section labels are plain text with optional <br> line breaks only.
       const rawSection = String(item?.section ?? item?.sectionLabel ?? '').trim();
       const cleanSection = rawSection
+        // Model may return literal \n (escaped) or real newline — normalise both to real newline
         .replace(/\\n/g, '\n')
-        .replace(/\n/g, '<br>')
-        // Strip all HTML tags except <br> — the model sometimes echoes back
-        // <strong>/<em> from the docx HTML we fed it
-        .replace(/<(?!br\s*\/?>)[^>]+>/gi, '')
+        // Strip any HTML tags the model echoed back from the docx input — keep only text
+        .replace(/<[^>]+>/gi, ' ')
+        .replace(/\s{2,}/g, ' ')
         .trim();
 
       out.push({
@@ -188,6 +184,7 @@ export function collectExtractedQuestions(raw: any, out: any[], tally: Extractio
         option3: options[2] ?? '',
         option4: options[3] ?? '',
         answer,
+        // Store as plain text with real newlines — the frontend converts \n to <br> at render time
         sectionLabel: cleanSection,
         sectionOrder: 0,
       });
