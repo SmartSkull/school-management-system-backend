@@ -168,18 +168,29 @@ export function collectExtractedQuestions(raw: any, out: any[], tally: Extractio
     if (answer && !options[answer.charCodeAt(0) - 65]) answer = '';
     if (!answer) tally.noAnswer += 1;
 
-    out.push({
-      question,
-      option1: options[0],
-      option2: options[1],
-      option3: options[2] ?? '',
-      option4: options[3] ?? '',
-      answer,
       // Convert \n in section to <br> so the heading and instruction render
       // on separate lines in the UI without any extra parsing.
-      sectionLabel: String(item?.section ?? item?.sectionLabel ?? '').trim().replace(/\\n/g, '\n').replace(/\n/g, '<br>'),
-      sectionOrder: 0,
-    });
+      // Also strip any HTML tags the model echoed back from the docx input —
+      // section labels are plain text with optional <br> line breaks only.
+      const rawSection = String(item?.section ?? item?.sectionLabel ?? '').trim();
+      const cleanSection = rawSection
+        .replace(/\\n/g, '\n')
+        .replace(/\n/g, '<br>')
+        // Strip all HTML tags except <br> — the model sometimes echoes back
+        // <strong>/<em> from the docx HTML we fed it
+        .replace(/<(?!br\s*\/?>)[^>]+>/gi, '')
+        .trim();
+
+      out.push({
+        question,
+        option1: options[0],
+        option2: options[1],
+        option3: options[2] ?? '',
+        option4: options[3] ?? '',
+        answer,
+        sectionLabel: cleanSection,
+        sectionOrder: 0,
+      });
   }
 }
 
