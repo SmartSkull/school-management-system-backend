@@ -253,22 +253,22 @@ export async function readUploadedDocument(file: {
 
   if (name.endsWith('.docx')) {
     const mammoth = require('mammoth');
-    // Style map tells mammoth to output semantic HTML for bold, italic and underline.
-    // By default mammoth maps underline to a CSS class (.underline) not <u>,
-    // and bold to <strong> — we override both to ensure clean tags.
-    const styleMap = [
-      "b => <b>",
-      "i => <i>",
-      "u => <u>",
-      "strike => <s>",
-      "comment-reference => ",
-    ];
-    const result = await mammoth.convertToHtml(
-      { buffer: file.buffer },
-      { styleMap },
-    );
+    // Mammoth style map — the "from" selectors b/i/u match bold/italic/underline runs.
+    // Without these, mammoth outputs:
+    //   bold   → <strong> (has a default)
+    //   italic → <em>     (has a default)
+    //   underline → NOTHING (no default tag — the run is simply dropped)
+    // We override all three so every formatted word survives.
+    const options = {
+      styleMap: [
+        'b => b',
+        'i => i',
+        'u => u',
+      ],
+    };
+    const result = await mammoth.convertToHtml({ buffer: file.buffer }, options);
 
-    console.log('[docx→html] first 500 chars:', (result.value ?? '').slice(0, 500));
+    console.log('[docx→html] first 800 chars:', (result.value ?? '').slice(0, 800));
 
     return (result.value ?? '')
       .replace(/<img[^>]*\/?>/gi, '[image]')
@@ -277,9 +277,8 @@ export async function readUploadedDocument(file: {
       .replace(/<\/li>/gi, '\n')
       .replace(/<br\s*\/?>/gi, '\n')
       .replace(/<\/h[1-6]>/gi, '\n')
-      // Strip every tag EXCEPT the inline formatting ones we need
-      // Note: \b after tag name is required to avoid matching e.g. <strong> inside <strongertag>
-      .replace(/<\/?(?!(strong|em|u|s|b|i|sub|sup)\b)[a-z][^>]*>/gi, '')
+      // Strip every tag EXCEPT the safe inline formatting ones
+      .replace(/<\/?(?!(strong|em|b|i|u|s|sub|sup)\b)[a-z][^>]*>/gi, '')
       // Decode HTML entities
       .replace(/&nbsp;/g, ' ')
       .replace(/&amp;/g, '&')
