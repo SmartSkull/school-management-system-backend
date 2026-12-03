@@ -699,11 +699,13 @@ export class CbtService {
 
     let tests = await this.prisma.cbtTest.findMany({
       where: Object.keys(where).length ? where : undefined,
-      include: {
-        classRoom: { include: { classTeacher: { include: { user: true } } } },
-        subject: { include: { teacher: { include: { user: true } } } },
-        session: true,
-        term: true,
+      select: {
+        id: true,
+        title: true,
+        classRoom: { select: { name: true, classTeacher: { select: { user: { select: { firstName: true, lastName: true } } } } } },
+        subject: { select: { name: true, teacher: { select: { user: { select: { firstName: true, lastName: true } } } } } },
+        session: { select: { name: true } },
+        term: { select: { name: true } },
       },
     });
 
@@ -716,11 +718,13 @@ export class CbtService {
       if (termId) fallbackWhere.termId = termId;
       tests = await this.prisma.cbtTest.findMany({
         where: Object.keys(fallbackWhere).length ? fallbackWhere : undefined,
-        include: {
-          classRoom: { include: { classTeacher: { include: { user: true } } } },
-          subject: { include: { teacher: { include: { user: true } } } },
-          session: true,
-          term: true,
+        select: {
+          id: true,
+          title: true,
+          classRoom: { select: { name: true, classTeacher: { select: { user: { select: { firstName: true, lastName: true } } } } } },
+          subject: { select: { name: true, teacher: { select: { user: { select: { firstName: true, lastName: true } } } } } },
+          session: { select: { name: true } },
+          term: { select: { name: true } },
         },
       });
     }
@@ -746,16 +750,21 @@ export class CbtService {
 
     const results = await this.prisma.cbtResult.findMany({
       where: resultWhere,
-      include: {
+      select: {
+        id: true,
+        score: true,
+        percentage: true,
+        submittedAt: true,
         test: {
-          include: {
-            classRoom: { include: { classTeacher: { include: { user: true } } } },
-            subject: { include: { teacher: { include: { user: true } } } },
-            session: true,
-            term: true,
+          select: {
+            title: true,
+            classRoom: { select: { name: true, classTeacher: { select: { user: { select: { firstName: true, lastName: true } } } } } },
+            subject: { select: { name: true, teacher: { select: { user: { select: { firstName: true, lastName: true } } } } } },
+            session: { select: { name: true } },
+            term: { select: { name: true } },
           },
         },
-        student: { include: { user: true } },
+        student: { select: { user: { select: { firstName: true, lastName: true, uniqueId: true } } } },
       },
       orderBy: { score: 'desc' },
     });
