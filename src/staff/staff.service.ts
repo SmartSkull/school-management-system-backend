@@ -957,6 +957,13 @@ export class StaffService {
       };
     });
 
+    // Sort alphabetically by last name then first name
+    data.sort((a, b) => {
+      const last = a.lastname.localeCompare(b.lastname, undefined, { sensitivity: 'base' });
+      if (last !== 0) return last;
+      return a.firstname.localeCompare(b.firstname, undefined, { sensitivity: 'base' });
+    });
+
     return this.ok(data);
   }
 
