@@ -960,6 +960,12 @@ export class StaffService {
     return this.ok(data);
   }
 
+  async deleteResultById(id: string) {
+    if (!id) throw new BadRequestException('result_id is required');
+    await this.prisma.result.delete({ where: { id: BigInt(id) } });
+    return this.ok(null, 'Result deleted successfully');
+  }
+
   async deleteResult(user: any, body: any) {
     const { course, session, term, student_ids } = body;
     const schoolId = this.schoolId(user);
