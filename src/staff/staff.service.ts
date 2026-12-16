@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import { uploadToCloudinary } from '../common/cloudinary';
+import { askAiJson } from '../common/ai';
 import { EmailService } from '../common/email.service';
 
 function computeGrade(total: number): string {
@@ -1492,6 +1493,82 @@ export class StaffService {
       update: { content: body.content },
     });
     return this.ok(null, 'Timetable scheduler settings saved');
+  }
+
+  /**
+   * Generate a weekly timetable with the AI model (AI_API_KEY / AI_BASE_URL,
+   * default gemini-3.5-flash-lite).
+   *
+   * The browser owns the setup — days, teaching periods and each subject's
+   * availability windows — and turns the returned grids into the stored
+   * PERIODS2 format. This only decides which subject goes in which slot, which
+   * replaces the client-side rules engine (`autoFill`).
+   */
+  async generateTimetable(_user: any, body: any) {
+    const days: string[] = Array.isArray(body?.days) ? body.days : [];
+    const periodCountByDay: Record<string, number> = body?.periodCountByDay ?? {};
+    const classes: any[] = Array.isArray(body?.classes) ? body.classes : [];
+
+    if (!days.length || !classes.length) {
+      throw new BadRequestException('days and classes are required');
+    }
+    if (!days.some((day) => Number(periodCountByDay[day] ?? 0) > 0)) {
+      throw new BadRequestException('Every day needs at least one teaching period');
+    }
+
+    const system = [
+      'You build school timetables. Reply with JSON only — no prose, no markdown fences.',
+      'Output shape: {"byClass":{"<classId>":{"<day>":["Subject","", ...]}}}.',
+      'Rules:',
+      '1. Each day array has exactly the given number of teaching periods; a free period is "".',
+      '2. Place each subject exactly periodsCount times.',
+      '3. A subject may only be placed in one of its availableSlots (day + periodIdx).',
+      '4. Never put two classes whose subjects share the same instanceId in the same day + periodIdx — one teacher cannot be in two rooms at once.',
+      '5. Avoid placing the same subject in consecutive periods on the same day when another slot is free.',
+      '6. Spread each subject across different days where possible.',
+      'Use subjectName exactly as given. Output one entry for every classId.',
+    ].join('\n');
+
+    const payload = {
+      days,
+      periodCountByDay,
+      classes: classes.map((c: any) => ({
+        classId: c.classId,
+        className: c.className ?? c.classId,
+        subjects: (Array.isArray(c.subjects) ? c.subjects : []).map((s: any) => ({
+          instanceId: s.instanceId,
+          subjectName: s.subjectName,
+          periodsCount: s.periodsCount,
+          availableSlots: s.availableSlots,
+        })),
+      })),
+    };
+
+    const raw = await askAiJson(
+      [
+        { role: 'system', content: system },
+        { role: 'user', content: `Build the timetable for this input:\n${JSON.stringify(payload)}` },
+      ],
+      { temperature: 0.2, maxAttempts: 3 },
+    );
+
+    // The model may wrap the map itself or return it directly.
+    const source = raw?.byClass ?? raw;
+    const byClass: Record<string, Record<string, string[]>> = {};
+    for (const cls of classes) {
+      const rawGrid = source?.[cls.classId] ?? null;
+      const grid: Record<string, string[]> = {};
+      for (const day of days) {
+        const len = Number(periodCountByDay[day] ?? 0);
+        const arr = Array.isArray(rawGrid?.[day]) ? rawGrid[day] : [];
+        grid[day] = Array.from({ length: len }, (_, i) =>
+          typeof arr[i] === 'string' ? arr[i].trim() : '',
+        );
+      }
+      byClass[cls.classId] = grid;
+    }
+
+    return { success: true, data: { byClass } };
   }
 
   async getExamTimetables(user: any) {

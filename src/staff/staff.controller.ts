@@ -98,6 +98,7 @@ export class StaffController {
   @Delete('timetable/class/:id') deleteClassTimetable(@CurrentUser() user: any, @Param('id') id: string) { return this.svc.deleteClassTimetable(user, id); }
   @Get('timetable/scheduler-config') getTimetableSchedulerConfig(@CurrentUser() user: any) { return this.svc.getTimetableSchedulerConfig(user); }
   @Post('timetable/scheduler-config') saveTimetableSchedulerConfig(@CurrentUser() user: any, @Body() body: any) { return this.svc.saveTimetableSchedulerConfig(user, body); }
+  @Post('timetable/generate') generateTimetable(@CurrentUser() user: any, @Body() body: any) { return this.svc.generateTimetable(user, body); }
 
   @Get('timetable/exam') getExamTimetables(@CurrentUser() user: any) { return this.svc.getExamTimetables(user); }
   @Post('timetable/exam') saveExamTimetable(@CurrentUser() user: any, @Body() body: any) { return this.svc.saveExamTimetable(user, body); }
