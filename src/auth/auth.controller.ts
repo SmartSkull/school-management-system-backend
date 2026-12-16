@@ -26,6 +26,12 @@ export class AuthController {
     return this.auth.adminLogin(body.admin_id, body.password, body.school_slug);
   }
 
+  @Post('superadmin/login')
+  @HttpCode(200)
+  superadminLogin(@Body() body: { email: string; password: string }) {
+    return this.auth.superadminLogin(body.email, body.password);
+  }
+
   @Post('forgot-password')
   @HttpCode(200)
   forgotPassword(@Body('email') email: string) {

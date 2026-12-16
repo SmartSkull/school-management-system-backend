@@ -8,6 +8,33 @@ import { EmailService } from '../common/email.service';
 export class AuthService {
   constructor(private prisma: PrismaService, private jwt: JwtService, private emailService: EmailService) {}
 
+  async superadminLogin(email: string, password: string) {
+    const allowedEmail    = process.env.SUPERADMIN_EMAIL    ?? '';
+    const allowedPassword = process.env.SUPERADMIN_PASSWORD ?? '';
+
+    if (!allowedEmail || !allowedPassword) {
+      throw new ForbiddenException('Superadmin access is not configured on this server.');
+    }
+    if (email !== allowedEmail || password !== allowedPassword) {
+      throw new UnauthorizedException('Invalid superadmin credentials');
+    }
+
+    const token = this.jwt.sign({ id: 'superadmin', role: 'superadmin', email });
+    const refresh_token = this.jwt.sign(
+      { id: 'superadmin', role: 'superadmin' },
+      { secret: process.env.JWT_SECRET + '_refresh', expiresIn: '1d' },
+    );
+    return {
+      success: true,
+      data: {
+        user: { id: 'superadmin', role: 'superadmin', email, firstName: 'Super', lastName: 'Admin' },
+        token,
+        refresh_token,
+      },
+      message: 'Login successful',
+    };
+  }
+
   async studentLogin(name: string, password: string, schoolSlug?: string) {
     if (!name || !password) throw new UnauthorizedException('Invalid credentials');
     const schoolId = await this.resolveSchoolId(schoolSlug);

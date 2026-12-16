@@ -25,6 +25,7 @@ import { QuizGameModule } from './quiz-game/quiz-game.module';
 import { HostelModule } from './hostel/hostel.module';
 import { BooksModule } from './books/books.module';
 import { TransportModule } from './transport/transport.module';
+import { SuperAdminModule } from './superadmin/superadmin.module';
 
 @Module({
   imports: [
@@ -49,6 +50,7 @@ import { TransportModule } from './transport/transport.module';
     HostelModule,
     BooksModule,
     TransportModule,
+    SuperAdminModule,
   ],
   providers: [EmailService, SmsService, PushService, WebPushService, NotificationService],
   exports: [EmailService, SmsService, PushService, WebPushService, NotificationService],

@@ -98,3 +98,18 @@ export class AdminGuard extends JwtAuthGuard {
     return true;
   }
 }
+
+@Injectable()
+export class SuperAdminGuard extends JwtAuthGuard {
+  async canActivate(ctx: ExecutionContext): Promise<boolean> {
+    // Resolve the token manually — superadmin has no DB row
+    const req = ctx.switchToHttp().getRequest();
+    const token = this.extractToken(req);
+    if (!token) throw new UnauthorizedException('No token provided');
+    let payload: any;
+    try { payload = this.jwtService.verify(token); } catch { throw new UnauthorizedException('Invalid or expired token'); }
+    if (payload.role !== 'superadmin') throw new ForbiddenException('Superadmin only');
+    req.user = { id: 'superadmin', role: 'superadmin', email: payload.email };
+    return true;
+  }
+}
