@@ -90,40 +90,50 @@ export class StaffService {
 
   /**
    * Latest CBT percentage per student (keyed by Student.id) for a subject in a
-   * session. Tests are narrowed by term name when they carry one; if none of
-   * the tests is linked to that term, tests from the same session are used.
+   * session.
+   *
+   * Sessions are matched by NAME, not id: each school has its own copy of a
+   * session, and CBT tests created on the other school's copy still hold that
+   * school's sessionId (older data) — matching on the id found nothing.
+   *
+   * hasCbt is false when the subject has no CBT results for this period, so the
+   * caller keeps the plain 40-mark test instead of splitting it.
    */
   private async cbtPercentagesByStudent(
     course: string,
-    sessionId: bigint | undefined,
+    sessionName: string,
     termName: string,
     studentIds: bigint[],
-  ): Promise<Map<string, number>> {
-    const map = new Map<string, number>();
-    if (!course || !studentIds.length) return map;
+  ): Promise<{ hasCbt: boolean; scores: Map<string, number> }> {
+    const scores = new Map<string, number>();
+    if (!course) return { hasCbt: false, scores };
+
     const tests = await this.prisma.cbtTest.findMany({
       where: {
         subject: { name: course },
-        ...(sessionId ? { sessionId } : {}),
+        ...(sessionName ? { session: { name: sessionName } } : {}),
       },
       select: { id: true, term: { select: { name: true } } },
     });
-    if (!tests.length) return map;
+    if (!tests.length) return { hasCbt: false, scores };
 
     let scoped = tests.filter(t => (t.term?.name ?? '').toUpperCase() === termName.toUpperCase());
     if (!scoped.length) scoped = tests;
     const testIds = scoped.map(t => t.id);
 
-    const rows = await this.prisma.cbtResult.findMany({
-      where: { testId: { in: testIds }, studentId: { in: studentIds } },
-      orderBy: { submittedAt: 'desc' },
-      select: { studentId: true, percentage: true },
-    });
-    for (const r of rows) {
-      const key = r.studentId.toString();
-      if (!map.has(key)) map.set(key, Number(r.percentage) || 0);
+    if (studentIds.length) {
+      const rows = await this.prisma.cbtResult.findMany({
+        where: { testId: { in: testIds }, studentId: { in: studentIds } },
+        orderBy: { submittedAt: 'desc' },
+        select: { studentId: true, percentage: true },
+      });
+      for (const r of rows) {
+        const key = r.studentId.toString();
+        if (!scores.has(key)) scores.set(key, Number(r.percentage) || 0);
+      }
     }
-    return map;
+
+    return { hasCbt: scores.size > 0, scores };
   }
 
   private async staffForSchool(user: any) {
@@ -662,9 +672,12 @@ export class StaffService {
         if (student) rowsToSave.push({ row: r, student });
       }
 
-      const cbtPct = cbt.enabled
-        ? await this.cbtPercentagesByStudent(body.course, sessionEntity.id, term, rowsToSave.map(x => x.student.id))
-        : new Map<string, number>();
+      const cbtLookup = cbt.enabled
+        ? await this.cbtPercentagesByStudent(body.course, session, term, rowsToSave.map(x => x.student.id))
+        : { hasCbt: false, scores: new Map<string, number>() };
+      // Only subjects that actually have CBT results use the split; a subject
+      // with no CBT keeps the plain 40-mark test.
+      const combineCbt = cbt.enabled && cbtLookup.hasCbt;
 
       let count = 0;
       for (const { row: r, student } of rowsToSave) {
@@ -674,9 +687,9 @@ export class StaffService {
         // the CBT portion comes from the student's CbtResult, scaled to cbtMax.
         // testScore stays the full 40-mark CA that every result view uses.
         let testScore: number;
-        if (cbt.enabled) {
+        if (combineCbt) {
           const otherTest = Math.min(Math.max(parseFloat(r.test_score) || 0, 0), cbt.testMax);
-          const pct = cbtPct.get(student.id.toString()) ?? 0;
+          const pct = cbtLookup.scores.get(student.id.toString()) ?? 0;
           const cbtPortion = Math.round((pct / 100) * cbt.cbtMax);
           testScore = cbtPortion + otherTest;
         } else {
@@ -787,14 +800,15 @@ export class StaffService {
     const studentMap = new Map(students.map(s => [s.uniqueId.toUpperCase(), s]));
 
     const cbt = await this.cbtSetupForSchool(schoolId);
-    const cbtPct = cbt.enabled
+    const cbtLookup = cbt.enabled
       ? await this.cbtPercentagesByStudent(
           course,
-          sessionEntity.id,
+          session,
           term,
           students.map(s => s.student!.id).filter(Boolean) as bigint[],
         )
-      : new Map<string, number>();
+      : { hasCbt: false, scores: new Map<string, number>() };
+    const combineCbt = cbt.enabled && cbtLookup.hasCbt;
 
     let matched = 0;
     let skipped = 0;
@@ -809,9 +823,9 @@ export class StaffService {
       // With CBT setup on, test_score in the sheet is the "other test"; the CBT
       // portion is added from the student's CBT result (scaled to cbtMax).
       let testScore: number;
-      if (cbt.enabled) {
+      if (combineCbt) {
         const otherTest = Math.min(Math.max(parseFloat(clean(cols[caIdx])) || 0, 0), cbt.testMax);
-        const pct = cbtPct.get(student.student!.id.toString()) ?? 0;
+        const pct = cbtLookup.scores.get(student.student!.id.toString()) ?? 0;
         testScore = Math.round((pct / 100) * cbt.cbtMax) + otherTest;
       } else {
         testScore = parseFloat(clean(cols[caIdx])) || 0;
@@ -1544,9 +1558,6 @@ export class StaffService {
 
     const sessionName = q.session || await this.getCurrentSession(user);
     const termName = String(q.term || await this.getCurrentTerm(user) || '').toUpperCase();
-    const sessionWhere: any = { name: sessionName };
-    if (schoolId) sessionWhere.schoolId = schoolId;
-    const sessionEntity = await this.prisma.academicSession.findFirst({ where: sessionWhere });
 
     const students = q.class
       ? await this.prisma.user.findMany({
@@ -1568,17 +1579,22 @@ export class StaffService {
       uniqueById[s.student.id.toString()] = s.uniqueId;
     }
 
-    const pct = q.course
-      ? await this.cbtPercentagesByStudent(q.course, sessionEntity?.id, termName, studentIds)
-      : new Map<string, number>();
+    const lookup = q.course
+      ? await this.cbtPercentagesByStudent(q.course, sessionName, termName, studentIds)
+      : { hasCbt: false, scores: new Map<string, number>() };
 
     const scores: Record<string, number> = {};
     for (const [sid, uniqueId] of Object.entries(uniqueById)) {
-      const value = pct.get(sid);
+      const value = lookup.scores.get(sid);
       if (value !== undefined) scores[uniqueId] = value;
     }
 
-    return { success: true, data: { ...setup, scores } };
+    // No CBT results for this subject -> the form falls back to the plain
+    // 40-mark test (enabled: false).
+    return {
+      success: true,
+      data: { ...setup, enabled: lookup.hasCbt, scores },
+    };
   }
 
   async getNotifications(user: any) {
