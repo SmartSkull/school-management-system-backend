@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../database/prisma.service';
 import { uploadToCloudinary } from '../common/cloudinary';
 import {
@@ -1154,6 +1154,21 @@ export class CbtService {
   // Receives bulk results + answers from the desktop app after an offline exam.
   // Skips records that already exist (idempotent by testId+studentId / studentId+questionId).
   async importResultsFromDesktop(body: any) {
+    try {
+      return await this.importResultsFromDesktopInner(body);
+    } catch (err: any) {
+      if (err instanceof BadRequestException) throw err;
+      // Keep the status a 500 for a genuine server fault, but carry the real
+      // reason — a bare "Internal server error" gives the admin nothing to act on.
+      console.error('[importResults] failed:', err);
+      throw new HttpException(
+        `Import failed: ${err?.message ?? 'unknown error'}`,
+        HttpStatus.INTERNAL_SERVER_ERROR,
+      );
+    }
+  }
+
+  private async importResultsFromDesktopInner(body: any) {
     const { results, answers } = body ?? {};
 
     if (!Array.isArray(results) || !Array.isArray(answers)) {
@@ -1163,6 +1178,14 @@ export class CbtService {
     let answersInserted = 0;
     let resultsInserted = 0;
     const errors: string[] = [];
+
+    // Big imports are handled in batches: a single query with thousands of `OR`
+    // branches or an unbatched createMany can exceed what MySQL/Prisma accept.
+    const chunk = <T>(items: T[], size: number): T[][] => {
+      const out: T[][] = [];
+      for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+      return out;
+    };
 
     // Ids come from the desktop's own database. A non-numeric one (e.g. an
     // admission number) previously reached BigInt() outside any try/catch and
@@ -1203,18 +1226,16 @@ export class CbtService {
       // Answers whose student or question is not on the server can never insert
       // (foreign keys). Check up front so one missing question cannot 500 the
       // entire batch via createMany.
-      const [questions, students] = await Promise.all([
-        this.prisma.cbtQuestion.findMany({
-          where: { id: { in: [...new Set(unique.map(a => a.questionId))] } },
-          select: { id: true },
-        }),
-        this.prisma.student.findMany({
-          where: { id: { in: [...new Set(unique.map(a => a.studentId))] } },
-          select: { id: true },
-        }),
-      ]);
-      const questionIds = new Set(questions.map(q => q.id.toString()));
-      const studentIds = new Set(students.map(s => s.id.toString()));
+      const questionIds = new Set<string>();
+      for (const part of chunk([...new Set(unique.map(a => a.questionId))], 500)) {
+        const rows = await this.prisma.cbtQuestion.findMany({ where: { id: { in: part } }, select: { id: true } });
+        for (const r of rows) questionIds.add(r.id.toString());
+      }
+      const studentIds = new Set<string>();
+      for (const part of chunk([...new Set(unique.map(a => a.studentId))], 500)) {
+        const rows = await this.prisma.student.findMany({ where: { id: { in: part } }, select: { id: true } });
+        for (const r of rows) studentIds.add(r.id.toString());
+      }
       const validAnswers = unique.filter(a => {
         const okQuestion = questionIds.has(a.questionId.toString());
         const okStudent = studentIds.has(a.studentId.toString());
@@ -1224,30 +1245,32 @@ export class CbtService {
       });
 
       if (validAnswers.length) {
-        const existingPairs = new Set(
-          (await this.prisma.cbtAnswer.findMany({
-            where: { OR: validAnswers.map(a => ({ studentId: a.studentId, questionId: a.questionId })) },
+        const existingPairs = new Set<string>();
+        for (const part of chunk(validAnswers, 400)) {
+          const rows = await this.prisma.cbtAnswer.findMany({
+            where: { OR: part.map(a => ({ studentId: a.studentId, questionId: a.questionId })) },
             select: { studentId: true, questionId: true },
-          })).map(e => `${e.studentId}:${e.questionId}`),
-        );
+          });
+          for (const e of rows) existingPairs.add(`${e.studentId}:${e.questionId}`);
+        }
 
         const missingAnswers = validAnswers.filter(a => !existingPairs.has(`${a.studentId}:${a.questionId}`));
 
-        if (missingAnswers.length) {
+        for (const part of chunk(missingAnswers, 500)) {
           try {
             const created = await this.prisma.cbtAnswer.createMany({
-              data: missingAnswers.map(a => ({
+              data: part.map(a => ({
                 studentId: a.studentId,
                 questionId: a.questionId,
                 selected: a.selected,
               })),
               skipDuplicates: true,
             });
-            answersInserted = created.count;
+            answersInserted += created.count;
           } catch (err: any) {
             // Fall back to one-by-one so a single bad row cannot fail the batch.
             console.error('[importResults] answer batch failed:', err?.message ?? err);
-            for (const a of missingAnswers) {
+            for (const a of part) {
               try {
                 await this.prisma.cbtAnswer.create({
                   data: { studentId: a.studentId, questionId: a.questionId, selected: a.selected },
@@ -1290,18 +1313,16 @@ export class CbtService {
         return true;
       });
 
-      const [tests, students] = await Promise.all([
-        this.prisma.cbtTest.findMany({
-          where: { id: { in: [...new Set(unique.map(r => r.testId))] } },
-          select: { id: true },
-        }),
-        this.prisma.student.findMany({
-          where: { id: { in: [...new Set(unique.map(r => r.studentId))] } },
-          select: { id: true },
-        }),
-      ]);
-      const testIds = new Set(tests.map(t => t.id.toString()));
-      const studentIds = new Set(students.map(s => s.id.toString()));
+      const testIds = new Set<string>();
+      for (const part of chunk([...new Set(unique.map(r => r.testId))], 500)) {
+        const rows = await this.prisma.cbtTest.findMany({ where: { id: { in: part } }, select: { id: true } });
+        for (const r of rows) testIds.add(r.id.toString());
+      }
+      const studentIds = new Set<string>();
+      for (const part of chunk([...new Set(unique.map(r => r.studentId))], 500)) {
+        const rows = await this.prisma.student.findMany({ where: { id: { in: part } }, select: { id: true } });
+        for (const r of rows) studentIds.add(r.id.toString());
+      }
       const validResults = unique.filter(r => {
         const okTest = testIds.has(r.testId.toString());
         const okStudent = studentIds.has(r.studentId.toString());
@@ -1311,12 +1332,14 @@ export class CbtService {
       });
 
       if (validResults.length) {
-        const existingPairs = new Set(
-          (await this.prisma.cbtResult.findMany({
-            where: { OR: validResults.map(r => ({ testId: r.testId, studentId: r.studentId })) },
+        const existingPairs = new Set<string>();
+        for (const part of chunk(validResults, 400)) {
+          const rows = await this.prisma.cbtResult.findMany({
+            where: { OR: part.map(r => ({ testId: r.testId, studentId: r.studentId })) },
             select: { testId: true, studentId: true },
-          })).map(e => `${e.testId}:${e.studentId}`),
-        );
+          });
+          for (const e of rows) existingPairs.add(`${e.testId}:${e.studentId}`);
+        }
 
         const missingResults = validResults.filter(r => !existingPairs.has(`${r.testId}:${r.studentId}`));
 
