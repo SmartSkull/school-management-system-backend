@@ -1154,7 +1154,7 @@ export class CbtService {
   // Receives bulk results + answers from the desktop app after an offline exam.
   // Skips records that already exist (idempotent by testId+studentId / studentId+questionId).
   async importResultsFromDesktop(body: any) {
-    const { results, answers } = body;
+    const { results, answers } = body ?? {};
 
     if (!Array.isArray(results) || !Array.isArray(answers)) {
       throw new BadRequestException('Invalid payload: results and answers must be arrays');
@@ -1164,97 +1164,183 @@ export class CbtService {
     let resultsInserted = 0;
     const errors: string[] = [];
 
+    // Ids come from the desktop's own database. A non-numeric one (e.g. an
+    // admission number) previously reached BigInt() outside any try/catch and
+    // turned the whole import into a 500. Parse defensively and skip bad rows.
+    const toId = (value: any): bigint | null => {
+      if (value === null || value === undefined || value === '') return null;
+      const text = String(value).trim();
+      if (!/^\d+$/.test(text)) return null;
+      return BigInt(text);
+    };
+
     if (answers.length) {
-      // Filter out any answers with missing/invalid IDs before attempting BigInt conversion
-      const validAnswers = answers.filter(a => {
-        if (!a.studentId || !a.questionId) {
-          errors.push(`Skipped answer: missing studentId or questionId`);
-          return false;
+      const parsed: { studentId: bigint; questionId: bigint; selected: string }[] = [];
+      for (const a of answers) {
+        const studentId = toId(a?.studentId);
+        const questionId = toId(a?.questionId);
+        const selected = typeof a?.selectedAnswer === 'string' ? a.selectedAnswer.trim() : '';
+        if (!studentId || !questionId) {
+          errors.push('Skipped answer: invalid studentId or questionId');
+          continue;
         }
+        if (!selected) {
+          errors.push(`Skipped answer student=${studentId} question=${questionId}: no selected answer`);
+          continue;
+        }
+        parsed.push({ studentId, questionId, selected });
+      }
+
+      // One row per (student, question) — @@unique([studentId, questionId])
+      const seen = new Set<string>();
+      const unique = parsed.filter(a => {
+        const key = `${a.studentId}:${a.questionId}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
         return true;
       });
 
-      if (validAnswers.length) {
-        const wantedPairs = validAnswers.map(a => ({
-          studentId: BigInt(a.studentId),
-          questionId: BigInt(a.questionId),
-        }));
+      // Answers whose student or question is not on the server can never insert
+      // (foreign keys). Check up front so one missing question cannot 500 the
+      // entire batch via createMany.
+      const [questions, students] = await Promise.all([
+        this.prisma.cbtQuestion.findMany({
+          where: { id: { in: [...new Set(unique.map(a => a.questionId))] } },
+          select: { id: true },
+        }),
+        this.prisma.student.findMany({
+          where: { id: { in: [...new Set(unique.map(a => a.studentId))] } },
+          select: { id: true },
+        }),
+      ]);
+      const questionIds = new Set(questions.map(q => q.id.toString()));
+      const studentIds = new Set(students.map(s => s.id.toString()));
+      const validAnswers = unique.filter(a => {
+        const okQuestion = questionIds.has(a.questionId.toString());
+        const okStudent = studentIds.has(a.studentId.toString());
+        if (!okQuestion) errors.push(`Skipped answer: question ${a.questionId} does not exist on the server`);
+        if (!okStudent) errors.push(`Skipped answer: student ${a.studentId} does not exist on the server`);
+        return okQuestion && okStudent;
+      });
 
+      if (validAnswers.length) {
         const existingPairs = new Set(
           (await this.prisma.cbtAnswer.findMany({
-            where: { OR: wantedPairs.map(p => ({ studentId: p.studentId, questionId: p.questionId })) },
+            where: { OR: validAnswers.map(a => ({ studentId: a.studentId, questionId: a.questionId })) },
             select: { studentId: true, questionId: true },
           })).map(e => `${e.studentId}:${e.questionId}`),
         );
 
-        const missingAnswers = validAnswers.filter(a => {
-          const key = `${BigInt(a.studentId)}:${BigInt(a.questionId)}`;
-          return !existingPairs.has(key);
-        });
+        const missingAnswers = validAnswers.filter(a => !existingPairs.has(`${a.studentId}:${a.questionId}`));
 
         if (missingAnswers.length) {
-          await this.prisma.cbtAnswer.createMany({
-            data: missingAnswers.map(a => ({
-              studentId: BigInt(a.studentId),
-              questionId: BigInt(a.questionId),
-              selected: a.selectedAnswer,
-            })),
-          });
-          answersInserted = missingAnswers.length;
-        }
-      }
-    }
-
-    if (results.length) {
-      // Filter out results with missing/invalid IDs
-      const validResults = results.filter(r => {
-        if (!r.testId || !r.studentId) {
-          errors.push(`Skipped result: missing testId or studentId`);
-          return false;
-        }
-        // Verify the test exists
-        return true;
-      });
-
-      if (validResults.length) {
-        const wantedPairs = validResults.map(r => ({
-          testId: BigInt(r.testId),
-          studentId: BigInt(r.studentId),
-        }));
-
-        const existingPairs = new Set(
-          (await this.prisma.cbtResult.findMany({
-            where: { OR: wantedPairs.map(p => ({ testId: p.testId, studentId: p.studentId })) },
-            select: { testId: true, studentId: true },
-          })).map(e => `${e.testId}:${e.studentId}`),
-        );
-
-        const missingResults = validResults.filter(r => {
-          const key = `${BigInt(r.testId)}:${BigInt(r.studentId)}`;
-          return !existingPairs.has(key);
-        });
-
-        if (missingResults.length) {
-          // Insert one at a time to skip any that reference non-existent tests/students
-          for (const r of missingResults) {
-            try {
-              await this.prisma.cbtResult.create({
-                data: {
-                  testId:      BigInt(r.testId),
-                  studentId:   BigInt(r.studentId),
-                  score:       r.score ?? 0,
-                  percentage:  r.percentage ?? 0,
-                  submittedAt: r.submittedAt ? new Date(r.submittedAt) : new Date(),
-                },
-              });
-              resultsInserted++;
-            } catch (err: any) {
-              errors.push(`Skipped result testId=${r.testId} studentId=${r.studentId}: ${err?.message ?? 'unknown error'}`);
+          try {
+            const created = await this.prisma.cbtAnswer.createMany({
+              data: missingAnswers.map(a => ({
+                studentId: a.studentId,
+                questionId: a.questionId,
+                selected: a.selected,
+              })),
+              skipDuplicates: true,
+            });
+            answersInserted = created.count;
+          } catch (err: any) {
+            // Fall back to one-by-one so a single bad row cannot fail the batch.
+            console.error('[importResults] answer batch failed:', err?.message ?? err);
+            for (const a of missingAnswers) {
+              try {
+                await this.prisma.cbtAnswer.create({
+                  data: { studentId: a.studentId, questionId: a.questionId, selected: a.selected },
+                });
+                answersInserted++;
+              } catch (e: any) {
+                errors.push(`Skipped answer student=${a.studentId} question=${a.questionId}: ${e?.message ?? 'unknown error'}`);
+              }
             }
           }
         }
       }
     }
+
+    if (results.length) {
+      const parsed: { testId: bigint; studentId: bigint; score: number; percentage: number; submittedAt: Date }[] = [];
+      for (const r of results) {
+        const testId = toId(r?.testId);
+        const studentId = toId(r?.studentId);
+        if (!testId || !studentId) {
+          errors.push('Skipped result: invalid testId or studentId');
+          continue;
+        }
+        const submitted = r?.submittedAt ? new Date(r.submittedAt) : new Date();
+        parsed.push({
+          testId,
+          studentId,
+          score: Number(r?.score ?? 0) || 0,
+          percentage: Number(r?.percentage ?? 0) || 0,
+          submittedAt: Number.isNaN(submitted.getTime()) ? new Date() : submitted,
+        });
+      }
+
+      // One row per (test, student) — @@unique([testId, studentId])
+      const seen = new Set<string>();
+      const unique = parsed.filter(r => {
+        const key = `${r.testId}:${r.studentId}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+
+      const [tests, students] = await Promise.all([
+        this.prisma.cbtTest.findMany({
+          where: { id: { in: [...new Set(unique.map(r => r.testId))] } },
+          select: { id: true },
+        }),
+        this.prisma.student.findMany({
+          where: { id: { in: [...new Set(unique.map(r => r.studentId))] } },
+          select: { id: true },
+        }),
+      ]);
+      const testIds = new Set(tests.map(t => t.id.toString()));
+      const studentIds = new Set(students.map(s => s.id.toString()));
+      const validResults = unique.filter(r => {
+        const okTest = testIds.has(r.testId.toString());
+        const okStudent = studentIds.has(r.studentId.toString());
+        if (!okTest) errors.push(`Skipped result: test ${r.testId} does not exist on the server`);
+        if (!okStudent) errors.push(`Skipped result: student ${r.studentId} does not exist on the server`);
+        return okTest && okStudent;
+      });
+
+      if (validResults.length) {
+        const existingPairs = new Set(
+          (await this.prisma.cbtResult.findMany({
+            where: { OR: validResults.map(r => ({ testId: r.testId, studentId: r.studentId })) },
+            select: { testId: true, studentId: true },
+          })).map(e => `${e.testId}:${e.studentId}`),
+        );
+
+        const missingResults = validResults.filter(r => !existingPairs.has(`${r.testId}:${r.studentId}`));
+
+        // Insert one at a time to skip any row the database still refuses.
+        for (const r of missingResults) {
+          try {
+            await this.prisma.cbtResult.create({
+              data: {
+                testId:      r.testId,
+                studentId:   r.studentId,
+                score:       r.score,
+                percentage:  r.percentage,
+                submittedAt: r.submittedAt,
+              },
+            });
+            resultsInserted++;
+          } catch (err: any) {
+            errors.push(`Skipped result testId=${r.testId} studentId=${r.studentId}: ${err?.message ?? 'unknown error'}`);
+          }
+        }
+      }
+    }
+
+    if (errors.length) console.warn('[importResults] skipped rows:', errors.slice(0, 10));
 
     return this.ok(
       { resultsInserted, answersInserted, errors },
