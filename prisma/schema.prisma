@@ -81,11 +81,12 @@ model School {
   accentColor    String        @default("#84cc16") @db.VarChar(20)
   principal      String?       @db.VarChar(150)
   signature      String?       @db.VarChar(500)
-  // When enabled, the 40-mark test (CA) is a CBT score (auto from CbtResult,
-  // scaled to cbtMax) plus another test score (out of testMax).
+  // When enabled, the 60-mark exam is the CBT score (auto from CbtResult,
+  // scaled to cbtMax) plus another exam (out of examMax). cbtMax + examMax = 60.
+  // The 40-mark test (CA) stays a single field.
   cbtSetupEnabled Boolean      @default(false)
-  cbtMax         Int          @default(20)
-  testMax        Int          @default(20)
+  cbtMax         Int          @default(30)
+  examMax        Int          @default(30)
   status         AccountStatus @default(PENDING)
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt

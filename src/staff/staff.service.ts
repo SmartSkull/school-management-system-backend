@@ -70,18 +70,18 @@ export class StaffService {
   /** Per-school CBT setup. Defaults to disabled if the migration has not added
    *  the columns to School yet. */
   private async cbtSetupForSchool(schoolId: bigint | undefined) {
-    const fallback = { enabled: false, cbtMax: 20, testMax: 20 };
+    const fallback = { enabled: false, cbtMax: 30, examMax: 30 };
     if (!schoolId) return fallback;
     try {
       const rows = await this.prisma.$queryRaw<any[]>`
-        SELECT cbtSetupEnabled, cbtMax, testMax FROM \`School\` WHERE id = ${schoolId} LIMIT 1
+        SELECT cbtSetupEnabled, cbtMax, examMax FROM \`School\` WHERE id = ${schoolId} LIMIT 1
       `;
       const row = rows[0];
       if (!row) return fallback;
       return {
         enabled: Boolean(row.cbtSetupEnabled),
-        cbtMax: Number(row.cbtMax ?? 20),
-        testMax: Number(row.testMax ?? 20),
+        cbtMax: Number(row.cbtMax ?? 30),
+        examMax: Number(row.examMax ?? 30),
       };
     } catch {
       return fallback;
@@ -676,24 +676,23 @@ export class StaffService {
         ? await this.cbtPercentagesByStudent(body.course, session, term, rowsToSave.map(x => x.student.id))
         : { hasCbt: false, scores: new Map<string, number>() };
       // Only subjects that actually have CBT results use the split; a subject
-      // with no CBT keeps the plain 40-mark test.
+      // with no CBT keeps a plain 60-mark exam.
       const combineCbt = cbt.enabled && cbtLookup.hasCbt;
 
       let count = 0;
       for (const { row: r, student } of rowsToSave) {
-        const examScore = parseFloat(r.exam_score) || 0;
+        // The 40-mark test (CA) is always entered as-is.
+        const testScore = parseFloat(r.test_score) || 0;
 
-        // With CBT setup on, the request's test_score is the "other test" and
-        // the CBT portion comes from the student's CbtResult, scaled to cbtMax.
-        // testScore stays the full 40-mark CA that every result view uses.
-        let testScore: number;
+        // With CBT setup on, the request's exam_score is the "other exam" and
+        // the CBT portion comes from the student's CbtResult, scaled to cbtMax;
+        // together they make the 60-mark exam.
+        let examScore = parseFloat(r.exam_score) || 0;
         if (combineCbt) {
-          const otherTest = Math.min(Math.max(parseFloat(r.test_score) || 0, 0), cbt.testMax);
+          const otherExam = Math.min(Math.max(examScore, 0), cbt.examMax);
           const pct = cbtLookup.scores.get(student.id.toString()) ?? 0;
           const cbtPortion = Math.round((pct / 100) * cbt.cbtMax);
-          testScore = cbtPortion + otherTest;
-        } else {
-          testScore = parseFloat(r.test_score) || 0;
+          examScore = cbtPortion + otherExam;
         }
 
         const totalScore = testScore + examScore;
@@ -820,17 +819,15 @@ export class StaffService {
       const student = studentMap.get(studentId);
       if (!student) { skipped++; continue; }
 
-      // With CBT setup on, test_score in the sheet is the "other test"; the CBT
-      // portion is added from the student's CBT result (scaled to cbtMax).
-      let testScore: number;
+      // test_score in the sheet is the 40-mark test; with CBT setup on, the
+      // exam_score is the "other exam" and the CBT portion is added to it.
+      const testScore = parseFloat(clean(cols[caIdx])) || 0;
+      let examScore = parseFloat(clean(cols[examIdx])) || 0;
       if (combineCbt) {
-        const otherTest = Math.min(Math.max(parseFloat(clean(cols[caIdx])) || 0, 0), cbt.testMax);
+        const otherExam = Math.min(Math.max(examScore, 0), cbt.examMax);
         const pct = cbtLookup.scores.get(student.student!.id.toString()) ?? 0;
-        testScore = Math.round((pct / 100) * cbt.cbtMax) + otherTest;
-      } else {
-        testScore = parseFloat(clean(cols[caIdx])) || 0;
+        examScore = Math.round((pct / 100) * cbt.cbtMax) + otherExam;
       }
-      const examScore = parseFloat(clean(cols[examIdx])) || 0;
       const totalScore = testScore + examScore;
       const grade = computeGrade(totalScore);
       const remark = computeRemark(grade);

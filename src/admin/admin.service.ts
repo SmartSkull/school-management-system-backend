@@ -1768,16 +1768,16 @@ export class AdminService {
 
     // CBT setup columns — read on their own so an unmigrated School table does
     // not also hide principal/signature above.
-    let cbtSetup = { enabled: false, cbtMax: 20, testMax: 20 };
+    let cbtSetup = { enabled: false, cbtMax: 30, examMax: 30 };
     try {
       const row = await this.prisma.$queryRaw<any[]>`
-        SELECT cbtSetupEnabled, cbtMax, testMax FROM \`School\` WHERE id = ${schoolId} LIMIT 1
+        SELECT cbtSetupEnabled, cbtMax, examMax FROM \`School\` WHERE id = ${schoolId} LIMIT 1
       `;
       if (row[0]) {
         cbtSetup = {
           enabled: Boolean(row[0].cbtSetupEnabled),
-          cbtMax: Number(row[0].cbtMax ?? 20),
-          testMax: Number(row[0].testMax ?? 20),
+          cbtMax: Number(row[0].cbtMax ?? 30),
+          examMax: Number(row[0].examMax ?? 30),
         };
       }
     } catch {
@@ -1823,21 +1823,22 @@ export class AdminService {
       }
     }
 
-    // CBT setup: { enabled, cbtMax, testMax } — cbtMax + testMax must make 40
+    // CBT setup: { enabled, cbtMax, examMax } — the CBT score is part of the
+    // 60-mark exam, so cbtMax + examMax must make 60.
     if (data.cbtSetup && typeof data.cbtSetup === 'object') {
       const enabled = Boolean(data.cbtSetup.enabled);
       const cbtMax = Math.round(Number(data.cbtSetup.cbtMax));
-      const testMax = Math.round(Number(data.cbtSetup.testMax));
-      if (!Number.isFinite(cbtMax) || !Number.isFinite(testMax) || cbtMax < 0 || testMax < 0) {
-        throw new BadRequestException('CBT max and test max must be valid numbers');
+      const examMax = Math.round(Number(data.cbtSetup.examMax));
+      if (!Number.isFinite(cbtMax) || !Number.isFinite(examMax) || cbtMax < 0 || examMax < 0) {
+        throw new BadRequestException('CBT max and exam max must be valid numbers');
       }
-      if (cbtMax + testMax !== 40) {
-        throw new BadRequestException('CBT max and test max must add up to 40');
+      if (cbtMax + examMax !== 60) {
+        throw new BadRequestException('CBT max and exam max must add up to 60');
       }
       try {
         await this.prisma.$executeRawUnsafe(
-          'UPDATE `School` SET cbtSetupEnabled = ?, cbtMax = ?, testMax = ? WHERE id = ?',
-          enabled, cbtMax, testMax, school.id,
+          'UPDATE `School` SET cbtSetupEnabled = ?, cbtMax = ?, examMax = ? WHERE id = ?',
+          enabled, cbtMax, examMax, school.id,
         );
       } catch {
         throw new BadRequestException('CBT setup could not be saved — run the latest database migration first');
