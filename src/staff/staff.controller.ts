@@ -89,6 +89,7 @@ export class StaffController {
   @Get('classes') getClasses(@CurrentUser() user: any) { return this.svc.getClasses(user); }
   @Get('courses') getCourses(@CurrentUser() user: any) { return this.svc.getCourses(user); }
   @Get('school-days') getSchoolDays() { return this.svc.getSchoolDays(); }
+  @Get('cbt-setup') getCbtSetup(@CurrentUser() user: any, @Query() q: any) { return this.svc.getCbtSetup(user, q); }
 
   @Get('notifications') getNotifications(@CurrentUser() user: any) { return this.svc.getNotifications(user); }
   @Post('notifications/read') markNotificationsRead(@CurrentUser() user: any) { return this.svc.markNotificationsRead(user); }

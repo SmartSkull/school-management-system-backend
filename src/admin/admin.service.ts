@@ -1766,9 +1766,28 @@ export class AdminService {
       // columns not yet added — return nulls gracefully
     }
 
+    // CBT setup columns — read on their own so an unmigrated School table does
+    // not also hide principal/signature above.
+    let cbtSetup = { enabled: false, cbtMax: 20, testMax: 20 };
+    try {
+      const row = await this.prisma.$queryRaw<any[]>`
+        SELECT cbtSetupEnabled, cbtMax, testMax FROM \`School\` WHERE id = ${schoolId} LIMIT 1
+      `;
+      if (row[0]) {
+        cbtSetup = {
+          enabled: Boolean(row[0].cbtSetupEnabled),
+          cbtMax: Number(row[0].cbtMax ?? 20),
+          testMax: Number(row[0].testMax ?? 20),
+        };
+      }
+    } catch {
+      // columns not yet added — default to the feature off
+    }
+
     return this.ok({
       principal,
       signature,
+      cbtSetup,
       classes: classes.map(c => ({
         id: c.id.toString(),
         name: c.name,
@@ -1801,6 +1820,27 @@ export class AdminService {
         );
       } catch {
         // columns not yet added — skip gracefully, class-teacher assignments still proceed
+      }
+    }
+
+    // CBT setup: { enabled, cbtMax, testMax } — cbtMax + testMax must make 40
+    if (data.cbtSetup && typeof data.cbtSetup === 'object') {
+      const enabled = Boolean(data.cbtSetup.enabled);
+      const cbtMax = Math.round(Number(data.cbtSetup.cbtMax));
+      const testMax = Math.round(Number(data.cbtSetup.testMax));
+      if (!Number.isFinite(cbtMax) || !Number.isFinite(testMax) || cbtMax < 0 || testMax < 0) {
+        throw new BadRequestException('CBT max and test max must be valid numbers');
+      }
+      if (cbtMax + testMax !== 40) {
+        throw new BadRequestException('CBT max and test max must add up to 40');
+      }
+      try {
+        await this.prisma.$executeRawUnsafe(
+          'UPDATE `School` SET cbtSetupEnabled = ?, cbtMax = ?, testMax = ? WHERE id = ?',
+          enabled, cbtMax, testMax, school.id,
+        );
+      } catch {
+        throw new BadRequestException('CBT setup could not be saved — run the latest database migration first');
       }
     }
 
