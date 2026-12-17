@@ -219,6 +219,13 @@ export class StudentService {
         }).then(all => all.find(s => `${s.user.firstName} ${s.user.lastName}` === principalName) ?? null)
       : null;
 
+    // Admin-configured school days for this session/term — the result sheet
+    // derives days absent from this rather than the roll-call figure.
+    const schoolDaysRows = await this.prisma.schoolDays.findMany();
+    const totalDays = schoolDaysRows.find(
+      (d) => String(d.session) === String(session) && String(d.term).toUpperCase() === String(term).toUpperCase(),
+    )?.totalDays ?? null;
+
     const results = await this.enrichWithCumulativeScores(rawResults, student.id.toString(), session, term, this.schoolId(user));
 
     const classSize = await this.prisma.student.count({
@@ -234,6 +241,7 @@ export class StudentService {
     return this.ok({
       results,
       attendance,
+      totalDays,
       trait: trait ? {
         punctuality: trait.punctuality, perseverance: trait.perseverance, responsibility: trait.responsibility,
         diligence: trait.diligence, selfControl: trait.selfControl, honesty: trait.honesty,

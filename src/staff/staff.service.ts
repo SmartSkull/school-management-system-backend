@@ -858,8 +858,16 @@ export class StaffService {
         }) : Promise.resolve(null),
       ]);
 
+      // Admin-configured school days for this session/term — the result sheet
+      // derives days absent from this rather than the roll-call figure.
+      const schoolDaysRows = await this.prisma.schoolDays.findMany();
+      const totalDays = schoolDaysRows.find(
+        (d) => String(d.session) === String(session) && String(d.term).toUpperCase() === String(term).toUpperCase(),
+      )?.totalDays ?? null;
+
       return this.ok({
         results,
+        totalDays,
         student: studentRecord ? {
           firstName: studentRecord.user.firstName,
           lastName: studentRecord.user.lastName,

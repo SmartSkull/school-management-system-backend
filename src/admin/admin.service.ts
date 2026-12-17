@@ -1147,6 +1147,14 @@ export class AdminService {
         : Promise.resolve(null),
     ]);
 
+    // Admin-configured school days for this session/term. The result sheet
+    // derives days absent from this, so changing the total in Settings is
+    // reflected instead of the figure saved at roll-call.
+    const schoolDaysRows = await this.prisma.schoolDays.findMany();
+    const totalDays = schoolDaysRows.find(
+      (d) => String(d.session) === String(session) && String(d.term).toUpperCase() === String(term).toUpperCase(),
+    )?.totalDays ?? null;
+
     const firstBySubject = new Map(firstResults.map(r => [r.course, r.total_score]));
     const secondBySubject = new Map(secondResults.map(r => [r.course, r.total_score]));
     const firstTermCourses = new Set(firstResults.map((r: any) => r.course));
@@ -1207,6 +1215,7 @@ export class AdminService {
       },
       results: enriched,
       attendance,
+      totalDays,
       session,
       term,
       class: user.student.classRoom?.name,
