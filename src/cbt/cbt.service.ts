@@ -1177,6 +1177,8 @@ export class CbtService {
 
     let answersInserted = 0;
     let resultsInserted = 0;
+    let answersAlreadyPresent = 0;
+    let resultsAlreadyPresent = 0;
     const errors: string[] = [];
 
     // Big imports are handled in batches: a single query with thousands of `OR`
@@ -1260,6 +1262,7 @@ export class CbtService {
               skipDuplicates: true,
             });
             answersInserted += created.count;
+            answersAlreadyPresent += part.length - created.count;
           } catch (err: any) {
             // Fall back to one-by-one so a single bad row cannot fail the batch.
             console.error('[importResults] answer batch failed:', err?.message ?? err);
@@ -1339,6 +1342,7 @@ export class CbtService {
               skipDuplicates: true,
             });
             resultsInserted += created.count;
+            resultsAlreadyPresent += part.length - created.count;
           } catch (err: any) {
             // Fall back to one-by-one so one refused row cannot fail the batch.
             console.error('[importResults] result batch failed:', err?.message ?? err);
@@ -1365,9 +1369,18 @@ export class CbtService {
 
     if (errors.length) console.warn('[importResults] skipped rows:', errors.slice(0, 10));
 
+    const insertedTotal = resultsInserted + answersInserted;
+    const alreadyPresent = resultsAlreadyPresent + answersAlreadyPresent;
+    const message = insertedTotal > 0
+      ? `Imported ${resultsInserted} results and ${answersInserted} answers${errors.length ? ` (${errors.length} skipped)` : ''}`
+      : alreadyPresent > 0
+        // The rows are on the server already — importing is idempotent.
+        ? `Nothing new to import — all ${resultsAlreadyPresent} results and ${answersAlreadyPresent} answers are already on the server`
+        : `Imported 0 results and 0 answers${errors.length ? ` (${errors.length} skipped)` : ''}`;
+
     return this.ok(
-      { resultsInserted, answersInserted, errors },
-      `Imported ${resultsInserted} results and ${answersInserted} answers${errors.length ? ` (${errors.length} skipped)` : ''}`,
+      { resultsInserted, answersInserted, resultsAlreadyPresent, answersAlreadyPresent, errors },
+      message,
     );
   }
 }
