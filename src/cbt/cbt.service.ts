@@ -1245,18 +1245,11 @@ export class CbtService {
       });
 
       if (validAnswers.length) {
-        const existingPairs = new Set<string>();
-        for (const part of chunk(validAnswers, 400)) {
-          const rows = await this.prisma.cbtAnswer.findMany({
-            where: { OR: part.map(a => ({ studentId: a.studentId, questionId: a.questionId })) },
-            select: { studentId: true, questionId: true },
-          });
-          for (const e of rows) existingPairs.add(`${e.studentId}:${e.questionId}`);
-        }
-
-        const missingAnswers = validAnswers.filter(a => !existingPairs.has(`${a.studentId}:${a.questionId}`));
-
-        for (const part of chunk(missingAnswers, 500)) {
+        // `skipDuplicates` ignores rows already stored (MySQL INSERT IGNORE), so
+        // there is no need for an existence lookup first — with tens of
+        // thousands of answers those lookup queries were what made the request
+        // slow enough to hit the proxy timeout.
+        for (const part of chunk(validAnswers, 1000)) {
           try {
             const created = await this.prisma.cbtAnswer.createMany({
               data: part.map(a => ({
@@ -1332,32 +1325,39 @@ export class CbtService {
       });
 
       if (validResults.length) {
-        const existingPairs = new Set<string>();
-        for (const part of chunk(validResults, 400)) {
-          const rows = await this.prisma.cbtResult.findMany({
-            where: { OR: part.map(r => ({ testId: r.testId, studentId: r.studentId })) },
-            select: { testId: true, studentId: true },
-          });
-          for (const e of rows) existingPairs.add(`${e.testId}:${e.studentId}`);
-        }
-
-        const missingResults = validResults.filter(r => !existingPairs.has(`${r.testId}:${r.studentId}`));
-
-        // Insert one at a time to skip any row the database still refuses.
-        for (const r of missingResults) {
+        // Batched with skipDuplicates instead of one-by-one inserts + lookups.
+        for (const part of chunk(validResults, 1000)) {
           try {
-            await this.prisma.cbtResult.create({
-              data: {
+            const created = await this.prisma.cbtResult.createMany({
+              data: part.map(r => ({
                 testId:      r.testId,
                 studentId:   r.studentId,
                 score:       r.score,
                 percentage:  r.percentage,
                 submittedAt: r.submittedAt,
-              },
+              })),
+              skipDuplicates: true,
             });
-            resultsInserted++;
+            resultsInserted += created.count;
           } catch (err: any) {
-            errors.push(`Skipped result testId=${r.testId} studentId=${r.studentId}: ${err?.message ?? 'unknown error'}`);
+            // Fall back to one-by-one so one refused row cannot fail the batch.
+            console.error('[importResults] result batch failed:', err?.message ?? err);
+            for (const r of part) {
+              try {
+                await this.prisma.cbtResult.create({
+                  data: {
+                    testId:      r.testId,
+                    studentId:   r.studentId,
+                    score:       r.score,
+                    percentage:  r.percentage,
+                    submittedAt: r.submittedAt,
+                  },
+                });
+                resultsInserted++;
+              } catch (e: any) {
+                errors.push(`Skipped result testId=${r.testId} studentId=${r.studentId}: ${e?.message ?? 'unknown error'}`);
+              }
+            }
           }
         }
       }
