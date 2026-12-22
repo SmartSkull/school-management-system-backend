@@ -142,6 +142,46 @@ src/
 | `JWT_EXPIRY` | Token expiry | 86400 (24h) |
 | `PORT` | Server port | 3000 |
 | `OPENAI_API_KEY` | OpenAI API key | (required for bookgame) |
+| `AI_API_KEY` | Key for the question-extraction provider (see below) | (required for CBT document upload) |
+| `AI_BASE_URL` | OpenAI-compatible API root | `https://openrouter.ai/api/v1` |
+| `AI_MODEL` | Extraction model for PDFs and Word files | `qwen/qwen3.8-27b:free` |
+| `AI_VISION_MODEL` | Extraction model for photos and scans — must accept images | `qwen/qwen3.8-27b:free` |
+
+## AI Question Extraction
+
+The CBT **Upload Questions** screen reads a paper and turns it into questions. Any
+OpenAI-compatible provider works — only the key, base URL and model ids change.
+
+This project runs on **OpenRouter**, whose free model variants need no paid plan:
+
+1. Sign in at https://openrouter.ai
+2. Create a key at https://openrouter.ai/settings/keys
+3. Put it in `.env` as `AI_API_KEY`
+4. Check the quota left at any time:
+
+```bash
+curl https://openrouter.ai/api/v1/key -H "Authorization: Bearer $AI_API_KEY"
+```
+
+Things worth knowing:
+
+- Ids ending in `:free` are capped **per minute and per day**. The client retries a
+  429 with backoff (honouring `Retry-After`), so a long paper crossing a per-minute
+  limit still finishes — a daily cap needs a wait, or a different model. Buying any
+  credits raises the daily ceiling.
+- `AI_VISION_MODEL` must be vision-capable, because a scanned or photographed paper
+  is sent to the model as an image. Filter https://openrouter.ai/models by
+  **Input: Image** to list the ones that qualify.
+- Only the key and the model ids change between providers. Swapping providers is a
+  `.env` edit, not a code change.
+
+### Provider options
+
+| Provider | `AI_BASE_URL` | Notes |
+|----------|---------------|-------|
+| OpenRouter | `https://openrouter.ai/api/v1` | Free `:free` variants. No plan needed — what this project uses |
+| Command Code | `https://api.commandcode.ai/provider/v1` | Needs a plan above **Go**: Go is the only plan without API access |
+| OpenAI | `https://api.openai.com/v1` | Key from platform.openai.com |
 
 ## Testing
 
