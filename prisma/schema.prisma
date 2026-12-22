@@ -1196,3 +1196,38 @@ model WebPushSubscription {
   @@unique([userId, endpoint])
   @@index([userId])
 }
+
+// ── Pricing (public landing page plans, managed from the superadmin) ─────────
+model PricingTier {
+  id          BigInt                @id @default(autoincrement())
+  key         String                @unique @db.VarChar(40)
+  name        String                @db.VarChar(100)
+  description String?               @db.Text
+  price       Int?                  // Whole Naira amount; null renders as "Custom"
+  priceUnit   String                @default("student") @db.VarChar(30) // "student" | "school"
+  period      String?               @db.VarChar(40)
+  popular     Boolean               @default(false)
+  sortOrder   Int                   @default(0)
+  features    PricingTierFeature[]
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+}
+
+model PricingFeature {
+  id        BigInt               @id @default(autoincrement())
+  name      String               @unique @db.VarChar(160)
+  sortOrder Int                  @default(0)
+  tiers     PricingTierFeature[]
+  createdAt DateTime             @default(now())
+}
+
+model PricingTierFeature {
+  tierId    BigInt
+  featureId BigInt
+
+  tier    PricingTier    @relation(fields: [tierId], references: [id], onDelete: Cascade)
+  feature PricingFeature @relation(fields: [featureId], references: [id], onDelete: Cascade)
+
+  @@id([tierId, featureId])
+  @@index([featureId])
+}

@@ -35,4 +35,24 @@ export class SuperAdminController {
   resetPassword(@Param('id') id: string, @Body('password') password: string) {
     return this.svc.resetAdminPassword(id, password);
   }
+
+  // ── Pricing tiers ──────────────────────────────────────────────────────────
+
+  @Get('pricing')
+  pricing() { return this.svc.getPricing(); }
+
+  @Put('pricing/tiers/:id')
+  updatePricingTier(@Param('id') id: string, @Body() body: any) {
+    return this.svc.updatePricingTier(id, body);
+  }
+
+  @Post('pricing/features')
+  createPricingFeature(@Body() body: any) {
+    return this.svc.createPricingFeature(body);
+  }
+
+  @Delete('pricing/features/:id')
+  deletePricingFeature(@Param('id') id: string) {
+    return this.svc.deletePricingFeature(id);
+  }
 }

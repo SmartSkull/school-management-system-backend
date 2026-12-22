@@ -71,6 +71,33 @@ export class PublicController {
     return { success: true, data: { status: 'ok', timestamp: new Date().toISOString() } };
   }
 
+  @Get('public/pricing')
+  async pricing() {
+    const tiers = await this.prisma.pricingTier.findMany({
+      orderBy: { sortOrder: 'asc' },
+      include: {
+        features: {
+          include: { feature: true },
+          orderBy: { feature: { sortOrder: 'asc' } },
+        },
+      },
+    });
+    return {
+      success: true,
+      data: tiers.map(t => ({
+        id: t.id.toString(),
+        key: t.key,
+        name: t.name,
+        description: t.description ?? '',
+        price: t.price,
+        priceUnit: t.priceUnit ?? 'student',
+        period: t.period ?? '',
+        popular: t.popular,
+        features: t.features.map(tf => tf.feature.name),
+      })),
+    };
+  }
+
   @Get('public/current-period')
   async currentPeriod(@Query('school') school?: string) {
     const selectedSchool = school
