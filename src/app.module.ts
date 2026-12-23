@@ -26,6 +26,7 @@ import { HostelModule } from './hostel/hostel.module';
 import { BooksModule } from './books/books.module';
 import { TransportModule } from './transport/transport.module';
 import { SuperAdminModule } from './superadmin/superadmin.module';
+import { StudentHubModule } from './student-hub/student-hub.module';
 
 @Module({
   imports: [
@@ -51,6 +52,7 @@ import { SuperAdminModule } from './superadmin/superadmin.module';
     BooksModule,
     TransportModule,
     SuperAdminModule,
+    StudentHubModule,
   ],
   providers: [EmailService, SmsService, PushService, WebPushService, NotificationService],
   exports: [EmailService, SmsService, PushService, WebPushService, NotificationService],

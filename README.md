@@ -142,6 +142,7 @@ src/
 | `JWT_EXPIRY` | Token expiry | 86400 (24h) |
 | `PORT` | Server port | 3000 |
 | `OPENAI_API_KEY` | OpenAI API key | (required for bookgame) |
+| `STUDENT_JWT_SECRET` | Signing secret for Smart Campus Student Hub JWTs (falls back to `${JWT_SECRET}_student`) | (required for student hub auth) |
 | `AI_API_KEY` | Key for the question-extraction provider (see below) | (required for CBT document upload) |
 | `AI_BASE_URL` | OpenAI-compatible API root | `https://openrouter.ai/api/v1` |
 | `AI_MODEL` | Extraction model for PDFs and Word files | `qwen/qwen3.8-27b:free` |

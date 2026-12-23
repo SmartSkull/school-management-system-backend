@@ -133,6 +133,40 @@ export class EmailService {
     await this.send(to, 'Your Password Reset Code', html);
   }
 
+  async sendStudentHubVerification(to: string, name: string, code: string) {
+    if (process.env.NODE_ENV !== 'production') {
+      this.logger.log(`[StudentHub] email verification code for ${to}: ${code}`);
+    }
+    const html = hubLayout(`
+      <h1 style="margin:0 0 8px;font-size:24px;font-weight:800;color:#111827">Verify your email</h1>
+      <p style="margin:0 0 24px;color:#6b7280;font-size:15px">Hi ${escapeHtml(name)}, welcome to Smart Campus Student Hub! Enter this code to activate your account. It expires in 15 minutes.</p>
+      <div style="text-align:center;margin:28px 0">
+        <span style="display:inline-block;background:#f8fafc;border:2px dashed #2563eb;border-radius:12px;padding:16px 40px;font-size:34px;font-weight:800;letter-spacing:10px;color:#111827;font-family:monospace">${code}</span>
+      </div>
+      <div style="background:#f1f5f9;border-left:4px solid #2563eb;border-radius:4px;padding:16px;margin-bottom:8px">
+        <p style="margin:0;color:#334155;font-size:14px">If you did not create this account, you can ignore this email.</p>
+      </div>
+    `);
+    await this.send(to, 'Verify your Smart Campus Student Hub email', html);
+  }
+
+  async sendStudentHubPasswordReset(to: string, name: string, code: string) {
+    if (process.env.NODE_ENV !== 'production') {
+      this.logger.log(`[StudentHub] password reset code for ${to}: ${code}`);
+    }
+    const html = hubLayout(`
+      <h1 style="margin:0 0 8px;font-size:24px;font-weight:800;color:#111827">Reset your password</h1>
+      <p style="margin:0 0 24px;color:#6b7280;font-size:15px">Hi ${escapeHtml(name)}, use this code to reset your Smart Campus Student Hub password. It expires in 15 minutes.</p>
+      <div style="text-align:center;margin:28px 0">
+        <span style="display:inline-block;background:#f8fafc;border:2px dashed #2563eb;border-radius:12px;padding:16px 40px;font-size:34px;font-weight:800;letter-spacing:10px;color:#111827;font-family:monospace">${code}</span>
+      </div>
+      <div style="background:#fef3c7;border-left:4px solid #f59e0b;border-radius:4px;padding:16px;margin-bottom:8px">
+        <p style="margin:0;color:#92400e;font-size:14px">If you did not request a password reset, ignore this email — your password will not change.</p>
+      </div>
+    `);
+    await this.send(to, 'Your Smart Campus Student Hub password reset code', html);
+  }
+
   async sendAbsentStudentParent(opts: {
     parentEmail: string;
     studentName: string;
@@ -508,6 +542,32 @@ function layout(accentColor: string, content: string) {
           <p style="margin:6px 0 0;font-size:12px;color:#9ca3af">This is an automated message — please do not reply directly.</p>
         </td></tr>
 
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>`;
+}
+
+function hubLayout(content: string) {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/></head>
+<body style="margin:0;padding:0;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#f3f4f6;padding:40px 16px">
+    <tr><td align="center">
+      <table width="100%" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,.08)">
+        <tr><td style="background:#2563eb;padding:32px 40px;text-align:center">
+          <p style="margin:0;font-size:22px;font-weight:800;color:#ffffff;letter-spacing:-.5px">Smart Campus</p>
+          <p style="margin:4px 0 0;font-size:13px;color:rgba(255,255,255,.8)">Student Hub</p>
+        </td></tr>
+        <tr><td style="padding:40px">
+          ${content}
+        </td></tr>
+        <tr><td style="background:#f9fafb;border-top:1px solid #e5e7eb;padding:24px 40px;text-align:center">
+          <p style="margin:0;font-size:12px;color:#9ca3af">© ${new Date().getFullYear()} Smart Campus Student Hub. All rights reserved.</p>
+          <p style="margin:6px 0 0;font-size:12px;color:#9ca3af">This is an automated message — please do not reply directly.</p>
+        </td></tr>
       </table>
     </td></tr>
   </table>
