@@ -40,7 +40,7 @@ export class AuthService {
     const schoolId = await this.resolveSchoolId(schoolSlug);
     const defaultPassword = await this.getDefaultPassword(schoolId);
 
-    const nameTrimmed = name.trim();
+    const nameTrimmed = name.trim().replace(/\s+/g, ' ');
     const parts = nameTrimmed.split(' ');
     const first = parts[0];
 
@@ -78,8 +78,8 @@ export class AuthService {
     let user: any = null;
 
     for (const row of users) {
-      const fullName = `${row.firstName} ${row.lastName}`.toLowerCase();
-      const uniqueId = row.uniqueId?.toLowerCase();
+      const fullName = `${(row.firstName ?? '').trim()} ${(row.lastName ?? '').trim()}`.toLowerCase();
+      const uniqueId = row.uniqueId?.trim().toLowerCase();
       if (fullName !== nameLower && uniqueId !== nameLower) continue;
       const passwordMatches = await this.verifyStudentPassword(password, row, defaultPassword);
       if (passwordMatches) { user = row; break; }
@@ -91,7 +91,8 @@ export class AuthService {
   }
 
   private async verifyStudentPassword(input: string, row: any, defaultPassword: string): Promise<boolean> {
-    if (input.toLowerCase() === row.lastName.toLowerCase()) return true;
+    const surname = (row.lastName ?? '').trim().toLowerCase();
+    if (surname && input.trim().toLowerCase() === surname) return true;
     if (row.password) {
       try { if (await bcrypt.compare(input, row.password)) return true; } catch {}
       if (input === row.password) return true;
